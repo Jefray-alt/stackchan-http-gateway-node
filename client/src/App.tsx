@@ -1,7 +1,6 @@
 const gatewayUrl = 'ws://localhost:3000/v1/voice'
 
 export default function App() {
-  
   return (
     <main className="workspace">
       <header className="page-header">
