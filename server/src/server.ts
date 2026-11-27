@@ -18,7 +18,10 @@ voiceServer.on('connection', (socket) => {
   })
 
   socket.on('message', (data, isBinary) => {
-    if (isBinary) return
+    if (isBinary) {
+      console.log('Received binary:', data)
+      return
+    }
 
     let message: { type: string } | null
 
