@@ -6,7 +6,14 @@ const gatewayUrl = 'ws://localhost:3000/v1/voice'
 export default function App() {
   const socketRef = useRef<WebSocket | null>(null)
   const socketCleanupRef = useRef<(() => void) | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const contextRef = useRef<AudioContext | null>(null)
+  const captureRef = useRef<AudioWorkletNode | null>(null)
+
   const [socketStatus, setSocketStatus] = useState<0 | 1 | 2 | 3>(WebSocket.CLOSED)
+  const [recordingStatus, setRecordingStatus] =
+    useState<'idle' | 'starting' | 'recording' | 'transcribing'>('idle')
+  const [audioReady, setAudioReady] = useState(false)
 
   useEffect(() => {
     return () => socketCleanupRef.current?.()
@@ -25,12 +32,21 @@ export default function App() {
     }
 
     function handleMessage({ data }: MessageEvent) {
-      console.log(JSON.parse(data))
+      const messageData = JSON.parse(data) as { type: string, text?: string }
+      if (messageData.type === 'audio.ready') {
+        setAudioReady(true)
+      }
+
+      if (messageData.type === 'transcript') {
+        setRecordingStatus('idle')
+        console.log('Transcript:', messageData.text)
+      }
     }
 
     function handleClose() {
       cleanupSocket()
       setSocketStatus(WebSocket.CLOSED)
+      setAudioReady(false)
       console.log('Disconnected')
     }
 
@@ -61,24 +77,58 @@ export default function App() {
   const isSocketConnected = useMemo(() => socketStatus === WebSocket.OPEN, [socketStatus])
 
   const handleStartRecording = async () => {
-    const context = new AudioContext({ sampleRate: 16_000 })
-    await context.resume()
+    contextRef.current = new AudioContext({ sampleRate: 16_000 })
+    await contextRef.current.resume()
 
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-    await context.audioWorklet.addModule(pcmCaptureUrl)
+    streamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true })
+    await contextRef.current.audioWorklet.addModule(pcmCaptureUrl)
 
-    const source = context.createMediaStreamSource(stream)
-    const capture = new AudioWorkletNode(context, 'pcm-capture', {
+    const source = contextRef.current.createMediaStreamSource(streamRef.current)
+    captureRef.current = new AudioWorkletNode(contextRef.current, 'pcm-capture', {
       channelCount: 1,
       channelCountMode: 'explicit'
     })
 
-    capture.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
+    captureRef.current.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
       if (socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(data)
     }
 
-    source.connect(capture)
-    capture.connect(context.destination)
+    source.connect(captureRef.current)
+    captureRef.current.connect(contextRef.current.destination)
+
+    setRecordingStatus('recording')
+  }
+
+  function releaseMicrophone() {
+    const capture = captureRef.current
+    const stream = streamRef.current
+    const context = contextRef.current
+
+    captureRef.current = null
+    streamRef.current = null
+    contextRef.current = null
+
+    if (capture) capture.port.onmessage = null
+    stream?.getTracks().forEach((track) => track.stop())
+
+    if (context && context.state !== 'closed') {
+      void context.close().catch(console.error)
+    }
+  }
+
+  const handleStopRecording = async () => {
+    releaseMicrophone()
+
+    const socket = socketRef.current
+    if (socket?.readyState !== WebSocket.OPEN) {
+      setRecordingStatus('idle')
+      return
+    }
+
+    setRecordingStatus('transcribing')
+    socket.send(JSON.stringify({
+      type: 'audio.stop'
+    }))
   }
 
   return (
@@ -115,8 +165,8 @@ export default function App() {
 
           <div className="controls">
             <div className="actions">
-              <button onClick={handleStartRecording} className="primary" type="button" disabled={!isSocketConnected}>Start recording</button>
-              <button type="button" disabled>Stop recording</button>
+              <button onClick={handleStartRecording} className="primary" type="button" disabled={!isSocketConnected || !audioReady || recordingStatus !== 'idle'}>Start recording</button>
+              <button onClick={handleStopRecording} disabled={recordingStatus !== 'recording'} type="button">Stop recording</button>
             </div>
             <p>Connect the voice logic to enable these controls.</p>
           </div>
