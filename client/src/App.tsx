@@ -1,6 +1,65 @@
+import { useEffect, useMemo, useRef, useState } from "react"
+
 const gatewayUrl = 'ws://localhost:3000/v1/voice'
 
 export default function App() {
+  const socketRef = useRef<WebSocket | null>(null)
+  const socketCleanupRef = useRef<(() => void) | null>(null)
+  const [socketStatus, setSocketStatus] = useState<0 | 1 | 2 | 3>(WebSocket.CLOSED)
+
+  useEffect(() => {
+    return () => socketCleanupRef.current?.()
+  }, [])
+
+  const initializeSocketConnection = (url: string) => {
+    socketCleanupRef.current?.()
+
+    const socket = new WebSocket(url)
+    socketRef.current = socket
+    setSocketStatus(WebSocket.CONNECTING)
+
+    function handleOpen() {
+      setSocketStatus(WebSocket.OPEN)
+      socket.send(JSON.stringify({ type: 'ping' }))
+    }
+
+    function handleMessage({ data }: MessageEvent) {
+      console.log(JSON.parse(data))
+    }
+
+    function handleClose() {
+      cleanupSocket()
+      setSocketStatus(WebSocket.CLOSED)
+      console.log('Disconnected')
+    }
+
+    function cleanupSocket() {
+      socket.removeEventListener('open', handleOpen)
+      socket.removeEventListener('message', handleMessage)
+      socket.removeEventListener('close', handleClose)
+      socketRef.current = null
+      socketCleanupRef.current = null
+      socket.close()
+    }
+
+    socket.addEventListener('open', handleOpen)
+    socket.addEventListener('message', handleMessage)
+    socket.addEventListener('close', handleClose)
+    socketCleanupRef.current = cleanupSocket
+  }
+
+  const handleClientConnect = () => {
+    if (socketRef.current) {
+      socketCleanupRef.current?.()
+      setSocketStatus(WebSocket.CLOSED)
+    } else {
+      initializeSocketConnection(gatewayUrl)
+    }
+  }
+
+  const isSocketConnected = useMemo(() => socketStatus === WebSocket.OPEN, [socketStatus])
+
+
   return (
     <main className="workspace">
       <header className="page-header">
@@ -56,7 +115,7 @@ export default function App() {
         <section className="panel connection" aria-labelledby="connection-title">
           <header className="panel-header">
             <h2 id="connection-title">Gateway connection</h2>
-            <span className="status"><span /> Disconnected</span>
+            <span className="status"><span /> {isSocketConnected ? 'Connected' : 'Disconnected'}</span>
           </header>
           <div className="connection-body">
             <label htmlFor="gateway-url">WebSocket URL</label>
@@ -68,7 +127,7 @@ export default function App() {
                 autoCapitalize="none"
                 spellCheck={false}
               />
-              <button type="button" disabled>Connect</button>
+              <button onClick={handleClientConnect} type="button">{isSocketConnected ? 'Disconnect' : 'Connect'}</button>
             </div>
           </div>
         </section>
