@@ -127,7 +127,7 @@ export default function App() {
                 autoCapitalize="none"
                 spellCheck={false}
               />
-              <button onClick={handleClientConnect} type="button">{isSocketConnected ? 'Disconnect' : 'Connect'}</button>
+              <button onClick={handleClientConnect} disabled={socketStatus === WebSocket.CONNECTING} type="button">{isSocketConnected ? 'Disconnect' : 'Connect'}</button>
             </div>
           </div>
         </section>
