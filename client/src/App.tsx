@@ -56,6 +56,9 @@ export default function App() {
       socket.removeEventListener('close', handleClose)
       socketRef.current = null
       socketCleanupRef.current = null
+      releaseMicrophone()
+      setRecordingStatus('idle')
+      setAudioReady(false)
       socket.close()
     }
 
@@ -77,26 +80,63 @@ export default function App() {
   const isSocketConnected = useMemo(() => socketStatus === WebSocket.OPEN, [socketStatus])
 
   const handleStartRecording = async () => {
-    contextRef.current = new AudioContext({ sampleRate: 16_000 })
-    await contextRef.current.resume()
+    const socket = socketRef.current
+    if (socket?.readyState !== WebSocket.OPEN || contextRef.current) return
 
-    streamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true })
-    await contextRef.current.audioWorklet.addModule(pcmCaptureUrl)
+    let context: AudioContext | undefined
 
-    const source = contextRef.current.createMediaStreamSource(streamRef.current)
-    captureRef.current = new AudioWorkletNode(contextRef.current, 'pcm-capture', {
-      channelCount: 1,
-      channelCountMode: 'explicit'
-    })
+    try {
+      // Initializes the browser audio engine. We set 16_000 here to match stackchan device
+      const recordingContext = new AudioContext({ sampleRate: 16_000 })
+      context = recordingContext
+      contextRef.current = recordingContext
 
-    captureRef.current.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
-      if (socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(data)
+      const isCurrentRecoding = () =>
+        socketRef.current === socket &&
+        socket.readyState === WebSocket.OPEN &&
+        contextRef.current === recordingContext
+
+      // Starts the audio engine
+      await contextRef.current.resume()
+      if (!isCurrentRecoding()) return
+
+      // Ask browser to ask the user for mic permission
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!isCurrentRecoding()) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
+
+      streamRef.current = stream
+      // Loads our custom audio processor
+      await recordingContext.audioWorklet.addModule(pcmCaptureUrl)
+      if (!isCurrentRecoding()) return
+
+      // Loads the mic stream into our audio engine - We need this since we have a specific configuration on how our gateway accepts the data
+      const source = recordingContext.createMediaStreamSource(stream)
+      // Create an AudioWorklet m,
+      const capture = new AudioWorkletNode(recordingContext, 'pcm-capture', {
+        channelCount: 1,
+        channelCountMode: 'explicit'
+      })
+      captureRef.current = capture
+
+      capture.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
+        if (isCurrentRecoding()) socket.send(data)
+      }
+
+      // Adds mic audio into our audio processor
+      source.connect(capture)
+
+      setRecordingStatus('recording')
+    } catch (error) {
+      if (socketRef.current === socket && (!contextRef.current)) {
+        releaseMicrophone()
+        setRecordingStatus('idle')
+        console.error('Could not start recording', error)
+      }
     }
 
-    source.connect(captureRef.current)
-    captureRef.current.connect(contextRef.current.destination)
-
-    setRecordingStatus('recording')
   }
 
   function releaseMicrophone() {
