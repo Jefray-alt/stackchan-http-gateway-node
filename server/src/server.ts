@@ -104,6 +104,18 @@ voiceServer.on('connection', (socket) => {
     send({ type: 'error', message: 'The assistant could not finish its reply.' })
   })
 
+  realtime.on('response.output_audio.delta', ({ delta }) => {
+    if (turnState !== 'responding' || socket.readyState !== WebSocket.OPEN) return
+
+    socket.send(Buffer.from(delta, 'base64'), { binary: true })
+  })
+
+  realtime.on('response.output_audio_transcript.done', ({ transcript }) => {
+    if (turnState !== 'responding') return
+
+    send({ type: 'assistant.transcript', text: transcript })
+  })
+
   realtime.socket.on('close', () => {
     if (socket.readyState === WebSocket.OPEN) {
       send({ type: 'error', message: 'OpenAI disconnected. Reconnect to try again' })

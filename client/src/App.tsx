@@ -12,8 +12,9 @@ export default function App() {
 
   const [socketStatus, setSocketStatus] = useState<0 | 1 | 2 | 3>(WebSocket.CLOSED)
   const [recordingStatus, setRecordingStatus] =
-    useState<'idle' | 'starting' | 'recording' | 'transcribing'>('idle')
+    useState<'idle' | 'starting' | 'recording' | 'transcribing' | 'playing'>('idle')
   const [audioReady, setAudioReady] = useState(false)
+  const [assistantTranscript, setAssistantTranscript] = useState('')
 
   useEffect(() => {
     return () => socketCleanupRef.current?.()
@@ -23,6 +24,67 @@ export default function App() {
     socketCleanupRef.current?.()
 
     const socket = new WebSocket(url)
+    socket.binaryType = 'arraybuffer'
+
+    const playback = new AudioContext()
+    playback.resume().catch(console.error)
+
+    const sources = new Set<AudioBufferSourceNode>()
+    let nextStartAt = 0
+    let responseDone = false
+
+    function finishWhenDrained() {
+      if (!responseDone || sources.size > 0) return
+
+      responseDone = false
+      nextStartAt = 0
+      setRecordingStatus('idle')
+    }
+
+    function playChunk(bytes: ArrayBuffer) {
+      if (bytes.byteLength === 0 || bytes.byteLength % 2 !== 0) return
+
+      const pcm = new DataView(bytes)
+      const buffer = playback.createBuffer(1, bytes.byteLength / 2, 24_000)
+      const samples = buffer.getChannelData(0)
+
+      for (let i = 0; i < samples.length; i++) {
+        samples[i] = pcm.getInt16(i * 2, true) / 32768
+      }
+
+      const source = playback.createBufferSource()
+      source.buffer = buffer
+      source.connect(playback.destination)
+      sources.add(source)
+
+      source.onended = () => {
+        sources.delete(source)
+        source.disconnect()
+        finishWhenDrained()
+      }
+
+      // Give the first chunk after a gap 60 ms of scheduling headroom.
+      const startAt = nextStartAt > playback.currentTime
+        ? nextStartAt
+        : playback.currentTime + 0.06
+
+      source.start(startAt)
+      nextStartAt = startAt + buffer.duration
+      setRecordingStatus('playing')
+    }
+
+    function stopPlayback() {
+      for (const source of sources) {
+        source.onended = null
+        source.stop()
+        source.disconnect()
+      }
+
+      sources.clear()
+      nextStartAt = 0
+      responseDone = false
+    }
+
     socketRef.current = socket
     setSocketStatus(WebSocket.CONNECTING)
 
@@ -32,14 +94,33 @@ export default function App() {
     }
 
     function handleMessage({ data }: MessageEvent) {
-      const messageData = JSON.parse(data) as { type: string, text?: string }
-      if (messageData.type === 'audio.ready') {
-        setAudioReady(true)
+      if (data instanceof ArrayBuffer) {
+        playChunk(data)
+        return
       }
 
-      if (messageData.type === 'transcript') {
-        setRecordingStatus('idle')
-        console.log('Transcript:', messageData.text)
+      const event = JSON.parse(data) as {
+        type: string
+        text?: string
+        message?: string
+      }
+
+      switch (event.type) {
+        case 'audio.ready':
+          setAudioReady(true)
+          break
+        case 'assistant.transcript':
+          setAssistantTranscript(event.text ?? '')
+          break
+        case 'response.done':
+          responseDone = true
+          finishWhenDrained()
+          break
+        case 'error':
+          stopPlayback()
+          setRecordingStatus('idle')
+          console.error(event.message)
+          break
       }
     }
 
@@ -57,6 +138,8 @@ export default function App() {
       socketRef.current = null
       socketCleanupRef.current = null
       releaseMicrophone()
+      playback.close().catch(console.error)
+      stopPlayback()
       setRecordingStatus('idle')
       setAudioReady(false)
       socket.close()
