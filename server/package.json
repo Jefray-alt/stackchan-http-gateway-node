@@ -6,6 +6,7 @@
   "main": "dist/server.js",
   "scripts": {
     "build": "tsc",
+    "test": "npm run build && node --test",
     "start": "node dist/server.js",
     "dev": "tsx watch --env-file=.env src/server.ts"
   },
