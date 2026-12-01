@@ -33,11 +33,12 @@ voiceServer.on('connection', (socket) => {
     return
   }
 
-  const realtime = new OpenAIRealtimeWS({ intent: 'transcription' })
+  const realtime = new OpenAIRealtimeWS({ model: 'gpt-realtime-2.1' })
   const resampler = createPcmResampler()
 
   let ready = false
-  let waitingForTranscript = false
+  let turnState: 'idle' | 'committing' | 'responding' = 'idle'
+  const minimumTurnFrames = 6 // Local cutoff: six 20 ms frames = 120 ms.
   let frameReceived = 0
 
   function append(pcm: Buffer) {
@@ -60,13 +61,18 @@ voiceServer.on('connection', (socket) => {
     realtime.send({
       type: 'session.update',
       session: {
-        type: 'transcription',
+        type: 'realtime',
+        output_modalities: ['audio'],
         audio: {
           input: {
             format: { type: 'audio/pcm', rate: 24_000 },
             transcription: { model: 'gpt-live-transcribe' },
             turn_detection: null
-          }
+          },
+          output: {
+            format: { type: 'audio/pcm', rate: 24_000 },
+            voice: 'marin',
+          },
         }
       }
     })
@@ -77,16 +83,25 @@ voiceServer.on('connection', (socket) => {
     send({ type: 'audio.ready' })
   })
 
-  realtime.on('conversation.item.input_audio_transcription.completed', ({ transcript }) => {
-    waitingForTranscript = false
-    console.log('Transcript', transcript)
-    send({ type: 'transcript', text: transcript })
+  realtime.on('input_audio_buffer.committed', () => {
+    if (turnState !== 'committing') return
+
+    turnState = 'responding'
+    realtime.send({ type: 'response.create' })
   })
 
-  realtime.on('conversation.item.input_audio_transcription.failed', ({ error }) => {
-    waitingForTranscript = false;
-    console.error('Transcript failed:', error.message)
-    send({ type: 'error', message: 'This recording could not be transcribed' })
+  realtime.on('response.done', ({ response }) => {
+    if (turnState !== 'responding') return
+
+    turnState = 'idle'
+
+    if (response.status === 'completed') {
+      send({ type: 'response.done' })
+      return
+    }
+
+    console.error('Realtime response ended', response.status, response.status_details)
+    send({ type: 'error', message: 'The assistant could not finish its reply.' })
   })
 
   realtime.socket.on('close', () => {
@@ -98,10 +113,9 @@ voiceServer.on('connection', (socket) => {
 
   socket.on('close', () => realtime.close())
 
-
   socket.on('message', (data, isBinary) => {
     if (isBinary) {
-      if (!ready || waitingForTranscript) return
+      if (!ready || turnState !== 'idle') return
 
       if (!Buffer.isBuffer(data) || data.length !== 640) {
         send({ type: 'error', message: 'Expected a 640-byte PCM frame.' })
@@ -127,13 +141,21 @@ voiceServer.on('connection', (socket) => {
       socket.send(JSON.stringify({ type: 'pong' }))
     }
 
-    if (message?.type === 'audio.stop' && ready && !waitingForTranscript) {
-      if (frameReceived === 0) {
-        send({ type: 'error', message: 'No audio received. Try recording a sentence.' })
+    if (message?.type === 'audio.stop') {
+      if (!ready || turnState !== 'idle') return
+
+      if (frameReceived < minimumTurnFrames) {
+        if (frameReceived > 0) {
+          realtime.send({ type: 'input_audio_buffer.clear' })
+        }
+
+        resampler.flush()
+        frameReceived = 0
+        send({ type: 'error', message: 'Recording too short. Try saying a sentence.' })
         return
       }
 
-      waitingForTranscript = true
+      turnState = 'committing'
       frameReceived = 0
       append(resampler.flush())
       realtime.send({ type: 'input_audio_buffer.commit' })
