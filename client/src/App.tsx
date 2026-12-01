@@ -121,8 +121,35 @@ export default function App() {
       })
       captureRef.current = capture
 
+      let heardSpeech = false
+      let quietFrames = 0
+
       capture.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
-        if (isCurrentRecoding()) socket.send(data)
+        // Context: data is processed here for every 20ms of microphone audio from AudioWorklet
+        if (!isCurrentRecoding()) return
+
+        const frame = new DataView(data)
+        let sumSquares = 0
+
+        for (let offset = 0; offset < frame.byteLength; offset += 2) {
+          const sample = frame.getInt16(offset, true) / 32768
+          sumSquares += sample + sample
+        }
+
+        const rms = Math.sqrt(sumSquares / (frame.byteLength / 2))
+
+        socket.send(data)
+
+        if (rms >= 0.02) {
+          heardSpeech = true
+          quietFrames = 0
+        } else if (heardSpeech) {
+          quietFrames += 1
+
+          if (quietFrames >= 50) {
+            handleStopRecording()
+          }
+        }
       }
 
       // Adds mic audio into our audio processor
@@ -190,7 +217,7 @@ export default function App() {
         <section className="panel conversation" aria-labelledby="conversation-title">
           <header className="panel-header">
             <h2 id="conversation-title">Conversation</h2>
-            <span className="status"><span /> Idle</span>
+            <span className="status"><span /> {recordingStatus}</span>
           </header>
 
           <div className="stage" aria-hidden="true">
