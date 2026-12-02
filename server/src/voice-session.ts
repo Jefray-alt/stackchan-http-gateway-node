@@ -1,9 +1,17 @@
 import type { OpenAIRealtimeWS } from 'openai/realtime/ws'
+import { readFileSync } from "node:fs";
+import { join } from 'node:path';
 
 import { createPcmResampler } from './pcm-resampler'
 
 const frameBytes = 640
 const minimumTurnFrames = 6 // Six 20 ms frames make a 120 ms recording.
+
+const personality = readFileSync(
+  join(__dirname, 'prompts', 'stack-chan.md'),
+  "utf-8"
+);
+
 
 export type RealtimeConnection = Pick<OpenAIRealtimeWS, 'on' | 'send' | 'close' | 'socket'>
 
@@ -52,6 +60,7 @@ export function createVoiceSession(realtime: RealtimeConnection, output: VoiceSe
       type: 'session.update',
       session: {
         type: 'realtime',
+        instructions: personality,
         output_modalities: ['audio'],
         audio: {
           input: {
@@ -61,7 +70,7 @@ export function createVoiceSession(realtime: RealtimeConnection, output: VoiceSe
           },
           output: {
             format: { type: 'audio/pcm', rate: 24_000 },
-            voice: 'marin',
+            voice: 'ballad',
           },
         }
       }
@@ -98,12 +107,14 @@ export function createVoiceSession(realtime: RealtimeConnection, output: VoiceSe
   realtime.on('response.output_audio.delta', ({ delta }) => {
     if (state !== 'responding') return
 
+    console.log(delta)
     output.sendAudio(Buffer.from(delta, 'base64'))
   })
 
   realtime.on('response.output_audio_transcript.done', ({ transcript }) => {
     if (state !== 'responding') return
 
+    console.log('output')
     output.send({ type: 'assistant.transcript', text: transcript })
   })
 
