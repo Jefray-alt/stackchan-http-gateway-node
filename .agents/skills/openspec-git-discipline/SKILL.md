@@ -28,6 +28,12 @@ Never create commits, branches, or merges unless the user explicitly asks.
 | Before archive | Stop unless implementation is merged back to `main` and archive is running from `main`. |
 | After archive | Ask the user to commit archive/spec sync changes. |
 
+## Atomic Task Commits
+
+- During apply, complete and verify one implementation task at a time. Check it off in `tasks.md` and commit it before starting the next task.
+- Include the task's changes, related tests, and checkbox update in one commit. Review the staged diff for unrelated changes and use a commit subject that describes the task's outcome.
+- An explicit request to commit each task authorizes the task commits for that apply run. Otherwise, ask for authorization at the first commit checkpoint.
+
 ## Required Checks
 
 Before apply:

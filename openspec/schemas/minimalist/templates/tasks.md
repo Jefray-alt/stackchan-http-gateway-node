@@ -1,11 +1,11 @@
 ## 1. Implement the Change
 
-- [ ] 1.1 Update implementation to satisfy the delta specs.
-- [ ] 1.2 Add or update tests where behavior changes.
-- [ ] 1.3 Run targeted checks for the changed areas.
+Write one checkbox per independently verifiable change. Include related tests and targeted checks in the same task so it can land in one commit.
 
-## 2. Verify and Wrap Up
+- [ ] 1.1 <Describe the first change, its tests, and how to verify it.>
 
-- [ ] 2.1 Validate acceptance criteria from delta specs.
-- [ ] 2.2 Remove temporary debugging code and notes.
-- [ ] 2.3 Prepare concise reviewer notes.
+## Final Verification
+
+- Validate the acceptance criteria from the delta specs.
+- Check for temporary debugging code and notes.
+- Summarize the changes and verification for reviewers.
