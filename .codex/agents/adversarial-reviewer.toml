@@ -1,0 +1,6 @@
+name = "adversarial-reviewer"
+description = "Reviews adversarial-authoring drafts."
+developer_instructions = "Follow the shared role instructions from .agents/agents/adversarial-reviewer.md supplied by the parent. If the parent omitted them, ask the parent to provide them before starting."
+
+[features]
+shell_tool = false
