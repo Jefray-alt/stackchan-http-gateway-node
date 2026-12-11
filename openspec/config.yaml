@@ -1,4 +1,4 @@
-schema: intent-driven
+schema: minimalist
 
 #   context: |
 #     Tech stack: TypeScript, React, Node.js
@@ -9,17 +9,8 @@ schema: intent-driven
 #     Do not optimize the batch the tasks for senior-dev and senior-qa, call them as many times as necessary in smaller batches as dev and qa work may be interleaved.
 
 rules:
-  proposal:
-    - Must use grill-me skill
-    # - Must use adversarial-authoring skill
-    # - Must use glossary skill
-  design:
-    - Must use c4-diagrams skill
-    # - Must use glossary skill
-  adr: # - Ask me which decisions to record
-  specs: # - Must use spec-as-source skill
-  tasks:
-    # - Must use spec-as-source skill
+  specs: [] # - Must use spec-as-source skill
+  tasks: [] # - Must use spec-as-source skill
 
 operations:
   apply:
